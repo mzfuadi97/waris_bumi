@@ -16,6 +16,9 @@ create table if not exists bills (
   tanggung_jawab text, -- admin name or null
   jatuh_tempo date not null,
   status text not null default 'belum_bayar' check (status in ('belum_bayar', 'setengah', 'menunggu_verifikasi', 'lunas', 'terlambat')),
+  keterangan text,
+  receipt_id uuid references receipts(id) on delete set null,
+  receipt_item_index integer,
   created_at timestamp with time zone default timezone('utc'::text, now()),
   updated_at timestamp with time zone default timezone('utc'::text, now())
 );
@@ -162,8 +165,13 @@ create policy "Admin can manage bills" on bills for all to authenticated
 
 drop policy if exists "Public can view receipts" on receipts;
 drop policy if exists "Admin can manage receipts" on receipts;
-create policy "Admin can manage receipts" on receipts for all to authenticated
-  using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "Public can manage receipts" on receipts;
+create policy "Public can manage receipts" on receipts for all to anon, authenticated
+  using (true) with check (true);
+
+drop policy if exists "Public can add bills" on bills;
+create policy "Public can add bills" on bills for insert to anon, authenticated
+  with check (true);
 
 drop policy if exists "Public can view assets" on assets;
 drop policy if exists "Admin can manage assets" on assets;
@@ -224,6 +232,12 @@ create policy "Admin can update receipts" on storage.objects
 create policy "Admin can delete receipts" on storage.objects
   for delete to authenticated
   using (bucket_id = 'receipts' and public.is_admin());
+
+drop policy if exists "Public can manage receipts storage" on storage.objects;
+create policy "Public can manage receipts storage" on storage.objects
+  for all to anon, authenticated
+  using (bucket_id = 'receipts')
+  with check (bucket_id = 'receipts');
 
 -- Auto-create profile on user signup
 create or replace function public.handle_new_user()

@@ -29,6 +29,19 @@ type Draft = {
   items: DraftItem[];
 };
 
+const billCategories = [
+  { value: "listrik", label: "Listrik" },
+  { value: "air", label: "Air" },
+  { value: "internet", label: "Internet" },
+  { value: "gas", label: "Gas" },
+  { value: "belanja_dapur", label: "Belanja Dapur" },
+  { value: "gaji_art", label: "Gaji ART" },
+  { value: "iuran_lingkungan", label: "Iuran Lingkungan" },
+  { value: "pajak", label: "Pajak (PBB)" },
+  { value: "perbaikan", label: "Perbaikan" },
+  { value: "lainnya", label: "Lainnya" },
+];
+
 function todayLocal() {
   const now = new Date();
   const offset = now.getTimezoneOffset();
@@ -46,6 +59,9 @@ function formatRupiah(value: number | null) {
 function describeError(error: { code?: string; message: string }) {
   if (error.code === "42501") {
     return "Akses ditolak. Pastikan akun login ber-role admin dan bucket storage sudah diatur.";
+  }
+  if (/keterangan|receipt_id|receipt_item_index/i.test(error.message)) {
+    return `${error.message}. Jalankan supabase/fix_bills_receipt.sql di Supabase SQL Editor.`;
   }
   return error.message;
 }
@@ -203,6 +219,14 @@ export default function ReceiptsPage() {
   const [notes, setNotes] = useState<string[]>([]);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [billReceipt, setBillReceipt] = useState<Receipt | null>(null);
+  const [billCategory, setBillCategory] = useState("lainnya");
+  const [billDue, setBillDue] = useState("");
+  const [billSelected, setBillSelected] = useState<Set<number>>(new Set());
+  const [importedIndexes, setImportedIndexes] = useState<Set<number>>(
+    new Set(),
+  );
+  const [billSaving, setBillSaving] = useState(false);
   const [draft, setDraft] = useState<Draft>({
     toko: "",
     total: "",
@@ -516,6 +540,112 @@ export default function ReceiptsPage() {
     await supabase.storage.from("receipts").remove([receipt.url]);
     toast.success("Struk berhasil dihapus.");
     fetchReceipts();
+  };
+
+  const openBillPanel = async (receipt: Receipt) => {
+    const items = receipt.items ?? [];
+    setBillReceipt(receipt);
+    setBillCategory("lainnya");
+    setBillDue(todayLocal());
+    setBillSelected(new Set(items.map((_, index) => index)));
+    setImportedIndexes(new Set());
+    setError(null);
+
+    const { data, error: fetchError } = await supabase
+      .from("bills")
+      .select("receipt_item_index")
+      .eq("receipt_id", receipt.id);
+
+    if (fetchError) {
+      const message = describeError(fetchError);
+      setError(message);
+      toast.error(`Gagal memeriksa tagihan: ${message}`);
+      return;
+    }
+
+    const imported = new Set(
+      (data ?? [])
+        .map((row) => row.receipt_item_index as number | null)
+        .filter((value): value is number => typeof value === "number"),
+    );
+    setImportedIndexes(imported);
+    setBillSelected(
+      new Set(
+        items.map((_, index) => index).filter((index) => !imported.has(index)),
+      ),
+    );
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const toggleBillItem = (index: number) => {
+    setBillSelected((current) => {
+      const next = new Set(current);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
+
+  const importReceiptItems = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!billReceipt) return;
+    const items = billReceipt.items ?? [];
+    const chosen = items
+      .map((item, index) => ({ item, index }))
+      .filter(
+        ({ index }) =>
+          billSelected.has(index) && !importedIndexes.has(index),
+      );
+
+    if (chosen.length === 0) {
+      const message = "Pilih minimal satu item yang belum masuk tagihan.";
+      setError(message);
+      toast.error(message);
+      return;
+    }
+    if (!billDue) {
+      const message = "Tanggal jatuh tempo wajib diisi.";
+      setError(message);
+      toast.error(message);
+      return;
+    }
+
+    const month =
+      billReceipt.bulan ??
+      (billReceipt.tanggal
+        ? billReceipt.tanggal.slice(0, 7)
+        : billDue.slice(0, 7));
+
+    const rows = chosen.map(({ item, index }) => ({
+      month,
+      category: billCategory,
+      nominal: Math.max(0, Math.round(Number(item.harga) || 0)),
+      tanggung_jawab: null,
+      jatuh_tempo: billDue,
+      status: "belum_bayar",
+      keterangan: billReceipt.toko
+        ? `${item.nama} - ${billReceipt.toko}`
+        : item.nama,
+      receipt_id: billReceipt.id,
+      receipt_item_index: index,
+    }));
+
+    setBillSaving(true);
+    const { error: insertError } = await supabase.from("bills").insert(rows);
+    setBillSaving(false);
+
+    if (insertError) {
+      const message = describeError(insertError);
+      setError(message);
+      toast.error(`Gagal memasukkan item ke tagihan: ${message}`);
+      return;
+    }
+
+    toast.success(`${rows.length} item struk berhasil masuk ke Tagihan.`);
+    setBillReceipt(null);
+    setBillSelected(new Set());
+    setImportedIndexes(new Set());
+    setError(null);
   };
 
   const updateItem = (index: number, patch: Partial<DraftItem>) =>
@@ -852,6 +982,171 @@ export default function ReceiptsPage() {
         </form>
       </section>
 
+      {billReceipt && (
+        <section className="rounded-xl border border-border bg-card p-5 text-card-foreground">
+          <h2 className="text-base font-semibold">
+            Masukkan Item Struk ke Tagihan
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {billReceipt.toko ?? "Struk"} ·{" "}
+            {billReceipt.tanggal ?? billReceipt.bulan ?? "-"}
+          </p>
+
+          <form onSubmit={importReceiptItems} className="mt-4 space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-medium text-muted-foreground">
+                  Kategori Tagihan
+                </span>
+                <select
+                  value={billCategory}
+                  onChange={(e) => setBillCategory(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-card-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {billCategories.map((category) => (
+                    <option key={category.value} value={category.value}>
+                      {category.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="font-medium text-muted-foreground">
+                  Jatuh Tempo
+                </span>
+                <Input
+                  type="date"
+                  required
+                  value={billDue}
+                  onChange={(e) => setBillDue(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                Centang item yang masuk tagihan. Item pribadi biarkan tidak
+                dicentang.
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setBillSelected(
+                      new Set(
+                        (billReceipt.items ?? [])
+                          .map((_, index) => index)
+                          .filter((index) => !importedIndexes.has(index)),
+                      ),
+                    )
+                  }
+                >
+                  Pilih semua
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setBillSelected(new Set())}
+                >
+                  Kosongkan
+                </Button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/60 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <tr>
+                    <th className="w-16 px-3 py-2 font-medium">
+                      Tagihan?
+                    </th>
+                    <th className="px-3 py-2 font-medium">Item</th>
+                    <th className="px-3 py-2 text-right font-medium">
+                      Harga
+                    </th>
+                    <th className="px-3 py-2 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(billReceipt.items ?? []).length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-3 py-4 text-center text-muted-foreground"
+                      >
+                        Struk ini tidak punya item.
+                      </td>
+                    </tr>
+                  ) : (
+                    (billReceipt.items ?? []).map((item, index) => {
+                      const imported = importedIndexes.has(index);
+                      const selected =
+                        imported || billSelected.has(index);
+                      return (
+                        <tr
+                          key={index}
+                          className="border-t border-border"
+                        >
+                          <td className="px-3 py-2">
+                            <input
+                              type="checkbox"
+                              aria-label={`Masukkan ${item.nama} ke tagihan`}
+                              checked={selected}
+                              disabled={imported}
+                              onChange={() => toggleBillItem(index)}
+                              className="size-4 rounded border-input accent-primary"
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <p>{item.nama}</p>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatRupiah(item.harga)}
+                          </td>
+                          <td className="px-3 py-2">
+                            {imported ? (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                Sudah masuk tagihan
+                              </span>
+                            ) : selected ? (
+                              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800 dark:bg-blue-500/15 dark:text-blue-300">
+                                Masuk tagihan
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                                Pribadi
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={billSaving}>
+                {billSaving ? "Menyimpan..." : "Masukkan ke Tagihan"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setBillReceipt(null)}
+                disabled={billSaving}
+              >
+                Batal
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
+
       <section className="overflow-hidden rounded-xl border border-border bg-card text-card-foreground">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -898,13 +1193,43 @@ export default function ReceiptsPage() {
                       {formatRupiah(receipt.total)}
                     </td>
                     <td className="px-4 py-3">
-                      {(receipt.items?.length ?? 0) > 0
-                        ? `${receipt.items?.length} item`
-                        : "-"}
+                      {(receipt.items?.length ?? 0) > 0 ? (
+                        <div className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => openBillPanel(receipt)}
+                            className="text-left font-medium text-primary underline-offset-2 hover:underline"
+                          >
+                            {receipt.items?.length} item
+                          </button>
+                          <ul className="max-w-56 text-xs text-muted-foreground">
+                            {(receipt.items ?? []).slice(0, 3).map((item, index) => (
+                              <li key={index} className="truncate">
+                                {item.nama}
+                              </li>
+                            ))}
+                            {(receipt.items?.length ?? 0) > 3 && (
+                              <li>
+                                +{(receipt.items?.length ?? 0) - 3} lainnya
+                              </li>
+                            )}
+                          </ul>
+                        </div>
+                      ) : (
+                        "-"
+                      )}
                     </td>
                     <td className="px-4 py-3">{receipt.bulan ?? "-"}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openBillPanel(receipt)}
+                          disabled={(receipt.items?.length ?? 0) === 0}
+                        >
+                          Ke Tagihan
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"

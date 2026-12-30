@@ -15,6 +15,7 @@ type Bill = {
   tanggung_jawab: string | null;
   jatuh_tempo: string;
   status: string;
+  keterangan: string | null;
 };
 
 type NewBill = {
@@ -392,7 +393,12 @@ export default function BillsPage() {
                   >
                     <td className="px-4 py-3 font-medium">{bill.month}</td>
                     <td className="px-4 py-3">
-                      {categoryLabel(bill.category)}
+                      <p>{categoryLabel(bill.category)}</p>
+                      {bill.keterangan && (
+                        <p className="text-xs text-muted-foreground">
+                          {bill.keterangan}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3 tabular-nums">
                       {formatRupiah(bill.nominal)}
