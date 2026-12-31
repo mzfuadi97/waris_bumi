@@ -5,6 +5,7 @@ import { supabase } from "../../../../supabase/config";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { toast } from "../../components/ui/toast";
+import { useIsAdmin } from "../../lib/use-is-admin";
 import { WaReminder } from "./wa-reminder";
 
 type Bill = {
@@ -92,6 +93,7 @@ function describeError(error: { code?: string; message: string }) {
 }
 
 export default function BillsPage() {
+  const { isAdmin } = useIsAdmin();
   const [bills, setBills] = useState<Bill[]>([]);
   const [newBill, setNewBill] = useState<NewBill>(emptyBill);
   const [loading, setLoading] = useState(true);
@@ -363,14 +365,16 @@ export default function BillsPage() {
                 <th className="px-4 py-3 font-medium">Nominal</th>
                 <th className="px-4 py-3 font-medium">Jatuh Tempo</th>
                 <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 text-right font-medium">Aksi</th>
+                {isAdmin && (
+                  <th className="px-4 py-3 text-right font-medium">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={isAdmin ? 6 : 5}
                     className="px-4 py-8 text-center text-muted-foreground"
                   >
                     Memuat tagihan...
@@ -379,7 +383,7 @@ export default function BillsPage() {
               ) : bills.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={isAdmin ? 6 : 5}
                     className="px-4 py-8 text-center text-muted-foreground"
                   >
                     Belum ada tagihan.
@@ -415,39 +419,41 @@ export default function BillsPage() {
                         {statusLabel(bill.status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2">
-                        <select
-                          aria-label={`Ubah status ${bill.category} ${bill.month}`}
-                          value={bill.status}
-                          onChange={(e) =>
-                            updateStatus(bill.id, e.target.value)
-                          }
-                          className="h-9 rounded-lg border border-input bg-card px-2 text-xs text-card-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          {statuses.map((item) => (
-                            <option key={item.value} value={item.value}>
-                              {item.label}
-                            </option>
-                          ))}
-                        </select>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => startEdit(bill)}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => deleteBill(bill.id)}
-                          className="text-destructive hover:text-destructive"
-                        >
-                          Hapus
-                        </Button>
-                      </div>
-                    </td>
+                    {isAdmin && (
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-2">
+                          <select
+                            aria-label={`Ubah status ${bill.category} ${bill.month}`}
+                            value={bill.status}
+                            onChange={(e) =>
+                              updateStatus(bill.id, e.target.value)
+                            }
+                            className="h-9 rounded-lg border border-input bg-card px-2 text-xs text-card-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            {statuses.map((item) => (
+                              <option key={item.value} value={item.value}>
+                                {item.label}
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => startEdit(bill)}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => deleteBill(bill.id)}
+                            className="text-destructive hover:text-destructive"
+                          >
+                            Hapus
+                          </Button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}

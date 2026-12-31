@@ -5,6 +5,7 @@ import { supabase } from "../../../../supabase/config";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { toast } from "../../components/ui/toast";
+import { useIsAdmin } from "../../lib/use-is-admin";
 import { TransferHistory } from "../distributions/transfer-history";
 
 type Heir = {
@@ -116,6 +117,7 @@ function describeError(error: { code?: string; message: string }) {
 }
 
 export default function HeirsPage() {
+  const { isAdmin } = useIsAdmin();
   const [heirs, setHeirs] = useState<Heir[]>([]);
   const [assets, setAssets] = useState<AssetRow[]>([]);
   const [rentals, setRentals] = useState<Rental[]>([]);
@@ -235,13 +237,10 @@ export default function HeirsPage() {
       if (!active) return;
 
       const firstError = heirsRes.error || assetsRes.error || rentalsRes.error;
-      if (firstError) {
-        setError(describeError(firstError));
-      } else {
-        setHeirs((heirsRes.data ?? []) as Heir[]);
-        setAssets((assetsRes.data ?? []) as AssetRow[]);
-        setRentals((rentalsRes.data ?? []) as Rental[]);
-      }
+      if (firstError) setError(describeError(firstError));
+      setHeirs((heirsRes.data ?? []) as Heir[]);
+      setAssets((assetsRes.data ?? []) as AssetRow[]);
+      setRentals((rentalsRes.data ?? []) as Rental[]);
       setLoading(false);
     };
 
@@ -546,13 +545,15 @@ export default function HeirsPage() {
                           <span className="tabular-nums text-muted-foreground">
                             {porsiFor(heir, group).toFixed(2)}%
                           </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => startEdit(heir)}
-                          >
-                            Edit
-                          </Button>
+                          {isAdmin && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => startEdit(heir)}
+                            >
+                              Edit
+                            </Button>
+                          )}
                         </span>
                       </li>
                     ))}
